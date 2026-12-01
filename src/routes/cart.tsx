@@ -45,55 +45,64 @@ function CartPage() {
   }, []);
 
   // 2. Secure Coupon Validation Logic
+  // 2. Secure Coupon Validation Logic
   const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!couponInput.trim()) return;
-    
+
     setIsApplyingCoupon(true);
     setCouponError("");
 
     try {
-      // SECURE FETCH: We only check if it exists and is registered. We do NOT fetch customer names.
-      const { data: voucher, error } = await supabase
-        .from('vouchers')
-        .select('id, code, discount_value, handling_fee, status, valid_from, expiry_date')
-        .ilike('code', couponInput.trim())
+      type VoucherRow = {
+        id: string;
+        code: string;
+        discount_value: number;
+        handling_fee: number | null;
+        status: string | null;
+        valid_from: string | null;
+        expiry_date: string | null;
+      };
+
+      const { data, error } = await (supabase as any)
+        .rpc("validate_storefront_voucher", { p_code: couponInput.trim() })
         .maybeSingle();
 
       if (error) throw error;
-      
+
+      const voucher = data as VoucherRow | null;
+
       if (!voucher) {
         setCouponError("Invalid coupon code.");
         return;
       }
-      if (voucher.status !== 'registered') {
+
+      if (voucher.status !== "registered") {
         setCouponError("This coupon is no longer valid or has already been redeemed.");
         return;
       }
 
-      // Date Security Checks
-      const today = new Date();
-      today.setHours(0,0,0,0);
+      // Timezone-safe YYYY-MM-DD comparison (IST)
+      const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
-      if (voucher.valid_from && today < new Date(voucher.valid_from)) {
+      if (voucher.valid_from && todayStr < voucher.valid_from) {
         setCouponError("This voucher is not active yet.");
         return;
       }
-      if (voucher.expiry_date && today > new Date(voucher.expiry_date)) {
+
+      if (voucher.expiry_date && todayStr > voucher.expiry_date) {
         setCouponError("This voucher has expired.");
         return;
       }
 
-      // Valid for preview! (Final customer_id validation happens at checkout)
       setAppliedCoupon({
         code: voucher.code,
-        discount_value: voucher.discount_value,
-        handling_fee: voucher.handling_fee || 0
+        discount_value: Number(voucher.discount_value) || 0,
+        handling_fee: Number(voucher.handling_fee) || 0,
       });
       setCouponInput("");
       setIsCouponInputOpen(false);
       toast.success("Coupon applied successfully!");
-
     } catch (err) {
       console.error(err);
       setCouponError("Error verifying coupon. Please try again.");
@@ -102,6 +111,7 @@ function CartPage() {
     }
   };
 
+  
   const removeCoupon = () => {
     setAppliedCoupon(null);
     setCouponInput("");
