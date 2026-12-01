@@ -95,14 +95,34 @@ function CheckoutPage() {
     const initializeCheckout = async () => {
       setIsDataLoading(true);
       try {
-        const { data: configData } = await supabase.from("ecommerce_store_config").select("config_value").eq("config_key", "shipping_settings").single();
+        const { data: configData } = await supabase
+          .from("ecommerce_store_config")
+          .select("config_value")
+          .eq("config_key", "shipping_settings")
+          .single();
+
         if (configData?.config_value) {
           setCheckoutConfig({ ...configData.config_value, gst_percentage: configData.config_value.gst_percentage ?? 3 });
         }
 
         if (coupon) {
-          const { data: voucher } = await supabase.from('vouchers').select('id, code, discount_value, handling_fee, status, customer_id, valid_from, expiry_date').ilike('code', coupon).eq('status', 'registered').maybeSingle();
-          if (voucher) setVoucherDetails(voucher);
+          const { data: voucher } = await (supabase as any)
+            .rpc("validate_storefront_voucher", { p_code: coupon.trim() })
+            .maybeSingle();
+
+          if (voucher && voucher.status === "registered") {
+            const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+            const isStarted = !voucher.valid_from || todayStr >= voucher.valid_from;
+            const isNotExpired = !voucher.expiry_date || todayStr <= voucher.expiry_date;
+
+            if (isStarted && isNotExpired) {
+              setVoucherDetails({
+                ...voucher,
+                discount_value: Number(voucher.discount_value) || 0,
+                handling_fee: Number(voucher.handling_fee) || 0,
+              });
+            }
+          }
         }
 
         await fetchSecureProfile();
@@ -193,7 +213,6 @@ function CheckoutPage() {
   const isCheckoutReady = !!(currentUser && hasDbAddress && dpdpConsent && !isEditingAddress);
   const missingConsentOnly = !!(currentUser && hasDbAddress && !isEditingAddress && !dpdpConsent);
 
-  // ✨ NEW: Dynamic Button State Logic to tell the user EXACTLY what is missing
   const getButtonState = () => {
     if (isProcessing) return { text: "Securing Payment...", disabled: true, style: "bg-zinc-200 text-zinc-500" };
     if (!currentUser) return { text: "Login to Continue", disabled: true, style: "bg-zinc-200 text-zinc-500" };
@@ -206,7 +225,7 @@ function CheckoutPage() {
     return { 
       text: "Pay Now", 
       disabled: false, 
-      style: "" // Uses the default active styles defined inline below
+      style: ""
     };
   };
   const btnState = getButtonState();
@@ -221,8 +240,11 @@ function CheckoutPage() {
 
     try {
       if (voucherDetails) {
-        const { data: verifyVoucher, error: vError } = await supabase.from('vouchers').select('status, customer_id').eq('id', voucherDetails.id).single();
-        if (vError || verifyVoucher?.status !== 'registered') {
+        const { data: verifyVoucher, error: vError } = await (supabase as any)
+          .rpc("validate_storefront_voucher", { p_code: voucherDetails.code })
+          .maybeSingle();
+
+        if (vError || verifyVoucher?.status !== "registered") {
           setIsProcessing(false);
           return toast.error("Security Alert: This voucher is no longer valid or has already been redeemed.");
         }
@@ -279,7 +301,6 @@ function CheckoutPage() {
           const verifyData = await verifyRes.json();
           
           if (verifyData.success) {
-            // ✨ NEW: Fire Meta Pixel Purchase event
             if (typeof window !== 'undefined' && window.fbq) {
               window.fbq('track', 'Purchase', {
                 value: total,
@@ -433,9 +454,7 @@ function CheckoutPage() {
               {/* LEFT COLUMN: ACCORDION STEPS */}
               <div className="w-full lg:w-[55%] xl:w-[60%] space-y-4 sm:space-y-6">
                 
-                {/* ========================================== */}
                 {/* STEP 1: LOGIN (MANDATORY) */}
-                {/* ========================================== */}
                 <section className="bg-white sm:rounded-xl shadow-sm border-y sm:border border-zinc-200 overflow-hidden">
                   <div className={`p-4 sm:p-5 flex items-center justify-between ${currentUser ? 'bg-emerald-50/50' : 'bg-white'}`}>
                     <h2 className="text-base font-bold text-zinc-900 flex items-center gap-3">
@@ -477,9 +496,7 @@ function CheckoutPage() {
                   )}
                 </section>
 
-                {/* ========================================== */}
                 {/* STEP 2: DELIVERY ADDRESS */}
-                {/* ========================================== */}
                 <section className={`bg-white sm:rounded-xl shadow-sm border-y sm:border border-zinc-200 overflow-hidden transition-opacity duration-300 ${!currentUser ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
                   <div className={`p-4 sm:p-5 flex items-center justify-between ${hasDbAddress && !isEditingAddress ? 'bg-emerald-50/50' : 'bg-white'}`}>
                     <h2 className="text-base font-bold text-zinc-900 flex items-center gap-3">
@@ -495,7 +512,6 @@ function CheckoutPage() {
                     )}
                   </div>
 
-                  {/* ADDRESS ACCORDION LOGIC */}
                   {currentUser && !isEditingAddress ? (
                     hasDbAddress ? (
                       <div className="px-4 sm:px-5 pb-5 pt-1">
@@ -530,7 +546,6 @@ function CheckoutPage() {
                       </div>
                     )
                   ) : currentUser && isEditingAddress ? (
-                    // OPEN EDIT/ADD FORM
                     <form onSubmit={handleSaveAddress} className="p-4 sm:p-6 border-t border-zinc-100 bg-white">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                         <div className="space-y-1.5">
@@ -584,9 +599,7 @@ function CheckoutPage() {
                   ) : null}
                 </section>
                 
-                {/* ========================================== */}
                 {/* STEP 3: PAYMENT / REVIEW */}
-                {/* ========================================== */}
                 <section className={`bg-white sm:rounded-xl shadow-sm border-y sm:border border-zinc-200 overflow-hidden transition-opacity duration-300 hidden sm:block ${!isCheckoutReady ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
                   <div className="p-4 sm:p-5 flex items-center justify-between">
                     <h2 className="text-base font-bold text-zinc-900 flex items-center gap-3">
@@ -664,7 +677,6 @@ function CheckoutPage() {
                     <span className="text-xl font-black text-zinc-900 tracking-tight">₹{total.toLocaleString('en-IN')}</span>
                   </div>
 
-                  {/* ✨ FIX: Visual highlight for DPDP Act Consent when it is the only thing missing */}
                   <div className={`mb-6 flex items-start gap-3 p-3 rounded-xl border transition-all duration-300 ${
                     dpdpConsent ? 'bg-emerald-50/50 border-emerald-200' : 
                     missingConsentOnly ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-500/20 shadow-sm' : 
@@ -682,7 +694,6 @@ function CheckoutPage() {
                     </label>
                   </div>
                   
-                  {/* ✨ FIX: Dynamic Desktop Pay Button */}
                   <button 
                     type="button"
                     onClick={handlePayment}
@@ -703,8 +714,8 @@ function CheckoutPage() {
         )}
       </div>
 
-     {/* ✨ FIX: iOS Glassmorphic Sticky Bottom Bar with Purple Brand Button */}
-     <div className="sm:hidden fixed bottom-0 left-0 right-0 bg-white/85 backdrop-blur-xl border-t border-zinc-200/50 px-4 pt-3 pb-6 md:pb-4 shadow-[0_-15px_30px_rgba(0,0,0,0.05)] z-[60]">
+      {/* MOBILE STICKY BOTTOM BAR */}
+      <div className="sm:hidden fixed bottom-0 left-0 right-0 bg-white/85 backdrop-blur-xl border-t border-zinc-200/50 px-4 pt-3 pb-6 md:pb-4 shadow-[0_-15px_30px_rgba(0,0,0,0.05)] z-[60]">
         <div className="flex items-center justify-between mb-3 px-1">
           <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Total Payable</span>
           <span className="text-lg font-black text-zinc-900">₹{total.toLocaleString('en-IN')}</span>
